@@ -18,7 +18,7 @@ Read the GameState methods in game.py before you start.
     (state.isWin() or state.isLose()), and evaluate that state with
     self.evaluationFunction.
   * Generate successors with state.generateSuccessor(agentIndex, action),
-    taking the actions in the order getLegalActions returns them. 
+    taking the actions in the order getLegalActions returns them.
   * If several actions at the root tie for the best value, return the FIRST
     of them.
 """
@@ -79,25 +79,39 @@ class ReflexAgent(Agent):
         return legalMoves[chosenIndex]
 
     def evaluationFunction(self, currentGameState, action):
-        """
-        Q1: return a number that is HIGHER for better moves.
-
-        The code below pulls some useful information out of the state that
-        'action' leads to. Things worth thinking about: how far away is the
-        next code piece (or the exit, once it is open)? How close are the
-        Grievers? Is standing still ever a good idea?
-
-        gameState.mazeDistance(pos1, pos2) gives the real distance through
-        the maze, and util.manhattanDistance(pos1, pos2) the straight-line
-        grid distance.
-        """
         successorGameState = currentGameState.generateRunnerSuccessor(action)
         newPos = successorGameState.getRunnerPosition()
         newKeys = successorGameState.getKeys()
         newGrieverPositions = successorGameState.getGrieverPositions()
 
-        "*** YOUR CODE HERE ***"
-        return successorGameState.getScore()
+        value = successorGameState.getScore()
+        if successorGameState.isWin() or successorGameState.isLose():
+            return value
+
+        dist = successorGameState.mazeDistance
+
+        # Length of the remaining route: nearest key, then next nearest, ..., then exit
+        route, here, left = 0, newPos, set(newKeys)
+        while left:
+            nxt = min(left, key=lambda k: dist(here, k))
+            route += dist(here, nxt)
+            here = nxt
+            left.remove(nxt)
+        route += dist(here, successorGameState.getExit())
+        value -= 2 * route
+
+        # Penalise only the nearest Griever, and only when it is close
+        if newGrieverPositions:
+            nearest = min(dist(newPos, g) for g in newGrieverPositions)
+            if nearest <= 1:
+                value -= 200
+            elif nearest == 2:
+                value -= 40
+
+        if action == 'Stop':
+            value -= 5
+
+        return value
 
 
 def scoreEvaluationFunction(currentGameState):
@@ -146,7 +160,47 @@ class MinimaxAgent(MultiAgentSearchAgent):
         the depth goes up.
         """
         "*** YOUR CODE HERE ***"
-        util.raiseNotDefined()
+        bestAction = None
+        bestValue = float('-inf')
+        nextAgent, nextDepth = self.nextTurn(gameState, 0, 0)
+
+        for action in gameState.getLegalActions(0):
+            successor = gameState.generateRunnerSuccessor(action)
+            value = self.value(successor, nextAgent, nextDepth)
+            if value > bestValue:
+                bestValue = value
+                bestAction = action
+
+        return bestAction
+
+    def value(self, state, agentIndex, depth):
+        if state.isOver() or (agentIndex == 0 and depth == self.depth):
+            return self.evaluationFunction(state)
+        if agentIndex == 0:
+            return self.maxValue(state, depth)
+        return self.minValue(state, agentIndex, depth)
+
+    def maxValue(self, state, depth):
+        v = float('-inf')
+        nextAgent, nextDepth = self.nextTurn(state, 0, depth)
+        for action in state.getLegalActions(0):
+            successor = state.generateSuccessor(0, action)
+            v = max(v, self.value(successor, nextAgent, nextDepth))
+        return v
+
+    def minValue(self, state, agentIndex, depth):
+        v = float('inf')
+        nextAgent, nextDepth = self.nextTurn(state, agentIndex, depth)
+        for action in state.getLegalActions(agentIndex):
+            successor = state.generateSuccessor(agentIndex, action)
+            v = min(v, self.value(successor, nextAgent, nextDepth))
+        return v
+
+    def nextTurn(self, state, agentIndex, depth):
+        nextAgent = (agentIndex + 1) % state.getNumAgents()
+        if nextAgent == 0:
+            depth += 1
+        return nextAgent, depth
 
 
 # ----------------------------------------------------------------------
@@ -167,7 +221,58 @@ class AlphaBetaAgent(MultiAgentSearchAgent):
         Griever's levels). Remember to update alpha at the root as well.
         """
         "*** YOUR CODE HERE ***"
-        util.raiseNotDefined()
+        numAgents = gameState.getNumAgents()
+        legalActions = gameState.getLegalActions(0)
+        if not legalActions:
+            return None
+
+        def value(state, agentIndex, depth, alpha, beta):
+            if depth == self.depth or state.isWin() or state.isLose():
+                return self.evaluationFunction(state)
+            if agentIndex == 0:
+                return maxValue(state, depth, alpha, beta)
+            return minValue(state, agentIndex, depth, alpha, beta)
+
+        def maxValue(state, depth, alpha, beta):
+            v = float('-inf')
+            nextAgent = (0 + 1) % numAgents
+            nextDepth = depth + 1 if nextAgent == 0 else depth
+            for action in state.getLegalActions(0):
+                successor = state.generateSuccessor(0, action)
+                v = max(v, value(successor, nextAgent, nextDepth, alpha, beta))
+                if v > beta:
+                    return v
+                alpha = max(alpha, v)
+            return v
+
+        def minValue(state, agentIndex, depth, alpha, beta):
+            v = float('inf')
+            nextAgent = (agentIndex + 1) % numAgents
+            nextDepth = depth + 1 if nextAgent == 0 else depth
+            for action in state.getLegalActions(agentIndex):
+                successor = state.generateSuccessor(agentIndex, action)
+                v = min(v, value(successor, nextAgent, nextDepth, alpha, beta))
+                if v < alpha:
+                    return v
+                beta = min(beta, v)
+            return v
+
+        alpha = float('-inf')
+        beta = float('inf')
+        bestAction = legalActions[0]
+        bestValue = float('-inf')
+        nextAgent = 1 % numAgents
+        nextDepth = 1 if nextAgent == 0 else 0
+
+        for action in legalActions:
+            successor = gameState.generateSuccessor(0, action)
+            v = value(successor, nextAgent, nextDepth, alpha, beta)
+            if v > bestValue:
+                bestValue = v
+                bestAction = action
+            alpha = max(alpha, bestValue)
+
+        return bestAction
 
 
 # ----------------------------------------------------------------------
@@ -190,11 +295,16 @@ class ExpectimaxAgent(MultiAgentSearchAgent):
             return None
 
         def value(state, agentIndex, depth):
+            # Stop at the depth limit or when the game is over (even mid-ply)
             if depth == self.depth or state.isWin() or state.isLose():
                 return self.evaluationFunction(state)
 
             actions = state.getLegalActions(agentIndex)
+            if not actions:  # safety guard: nothing to expand
+                return self.evaluationFunction(state)
+
             nextAgent = (agentIndex + 1) % numAgents
+            # Depth increases only when it is Thomas's turn again
             nextDepth = depth + 1 if nextAgent == 0 else depth
 
             childValues = []
@@ -202,10 +312,11 @@ class ExpectimaxAgent(MultiAgentSearchAgent):
                 successor = state.generateSuccessor(agentIndex, action)
                 childValues.append(value(successor, nextAgent, nextDepth))
 
-            if agentIndex == 0:
+            if agentIndex == 0:                              # Thomas: max node
                 return max(childValues)
-            return sum(childValues) / len(childValues)
+            return sum(childValues) / len(childValues)       # Griever: chance node
 
+        # Root: Thomas picks the action with the best expected value
         bestAction = legalActions[0]
         bestValue = float('-inf')
         nextAgent = 1 % numAgents
@@ -214,53 +325,109 @@ class ExpectimaxAgent(MultiAgentSearchAgent):
         for action in legalActions:
             successor = gameState.generateSuccessor(0, action)
             actionValue = value(successor, nextAgent, nextDepth)
-            if actionValue > bestValue:
+            if actionValue > bestValue:   # strict '>' keeps the first of any ties
                 bestValue = actionValue
                 bestAction = action
 
         return bestAction
 
 
-
 # ----------------------------------------------------------------------
 # Q5: Evaluation function
 # ----------------------------------------------------------------------
+
+GRIEVER_DANGER = 150.0
+
+
+def remainingTourSteps(state):
+    """
+    Estimate steps needed to collect all remaining keys
+    and then reach the exit.
+    """
+
+    position = state.getRunnerPosition()
+    remainingKeys = list(state.getKeys())
+
+    totalSteps = 0
+
+    while remainingKeys:
+
+        nearestKey = None
+        nearestDistance = float('inf')
+
+        # Find the nearest remaining key.
+        for key in remainingKeys:
+
+            distance = state.mazeDistance(position, key)
+
+            if distance < nearestDistance:
+                nearestDistance = distance
+                nearestKey = key
+
+        if nearestKey is None:
+            return float('inf')
+
+        totalSteps += nearestDistance
+
+        position = nearestKey
+        remainingKeys.remove(nearestKey)
+
+    # After collecting all keys, reach the exit.
+    totalSteps += state.mazeDistance(position, state.getExit())
+
+    return totalSteps
+
+
 def betterEvaluationFunction(currentGameState):
     """
-    Q5: score states by game score, objective progress, danger, and time.
+    Q5: a much better evaluation function for the search agents.
 
-    DESCRIPTION : It rewards collecting code pieces and reaching the exit, while favoring
-    states farther from Grievers and with enough moves left to reach the next
-    objective.
+    Unlike the Q1 evaluation function, this one scores a STATE, not an
+    action. Describe what it does here and in your report:
+
+    DESCRIPTION: <write something here>
+    Considers:
+    1. Current score.
+    2. Remaining keys.
+    3. Distance to collect all keys and reach the exit.
+    4. Distance from Grievers.
+    5. Time remaining before sunset.
     """
+    "*** YOUR CODE HERE ***"
+
     score = currentGameState.getScore()
+
+    # Return actual score for terminal states.
     if currentGameState.isWin() or currentGameState.isLose():
         return score
 
-    runnerPosition = currentGameState.getRunnerPosition()
     keys = currentGameState.getKeys()
-    if keys:
-        targetDistance = min(currentGameState.mazeDistance(runnerPosition, key)
-                             for key in keys)
-        score -= 25 * len(keys)
-    else:
-        targetDistance = currentGameState.mazeDistance(
-            runnerPosition, currentGameState.getExit())
 
-    score -= 2 * targetDistance
+    runnerPosition = currentGameState.getRunnerPosition()
 
-    grieverPositions = currentGameState.getGrieverPositions()
-    if grieverPositions:
-        closestGrieverDistance = min(
-            currentGameState.mazeDistance(runnerPosition, griever)
-            for griever in grieverPositions)
-        score -= 20.0 / max(1, closestGrieverDistance)
+    # Estimate the remaining route.
+    steps = remainingTourSteps(currentGameState)
 
-    if targetDistance >= currentGameState.getTimeLeft():
-        score -= 50
+    # Reward collecting keys and escaping.
+    value = score + 50 * len(keys) + 500 - 2 * steps
 
-    return score
+    # Penalize routes that cannot be completed before sunset.
+    if steps > currentGameState.getTimeLeft():
+        value -= 1000
 
+    # Penalize nearby Grievers.
+    for griever in currentGameState.getGrieverPositions():
+
+        distance = currentGameState.mazeDistance(
+            runnerPosition, griever
+        )
+
+        if distance < 1:
+            distance = 1
+
+        value -= GRIEVER_DANGER / (distance * distance)
+
+    return value
 
 # Abbreviation
 better = betterEvaluationFunction
